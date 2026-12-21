@@ -1,12 +1,11 @@
 ﻿using Microsoft.EntityFrameworkCore.Migrations;
-using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 #nullable disable
 
-namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
+namespace K_Sweet_Kreations_Co_Backend_API.Migrations
 {
     /// <inheritdoc />
-    public partial class EditableCakeMenu : Migration
+    public partial class EditableCakeMenuSqlServer : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -15,10 +14,9 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
                 name: "CakeMenuSettings",
                 columns: table => new
                 {
-                    Id = table.Column<int>(type: "integer", nullable: false)
-                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
-                    Revision = table.Column<string>(type: "character varying(36)", maxLength: 36, nullable: false),
-                    MenuJson = table.Column<string>(type: "text", nullable: false)
+                    Id = table.Column<int>(type: "int", nullable: false),
+                    Revision = table.Column<string>(type: "nvarchar(36)", maxLength: 36, nullable: false),
+                    MenuJson = table.Column<string>(type: "nvarchar(max)", nullable: false)
                 },
                 constraints: table =>
                 {

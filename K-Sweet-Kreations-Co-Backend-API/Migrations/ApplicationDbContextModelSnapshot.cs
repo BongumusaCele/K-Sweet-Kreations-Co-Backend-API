@@ -108,10 +108,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.CakeMenuSettings", b =>
                 {
                     b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<string>("MenuJson")
                         .IsRequired()

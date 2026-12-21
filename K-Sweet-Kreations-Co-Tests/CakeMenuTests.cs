@@ -63,4 +63,16 @@ public class CakeMenuTests
         dto.Comments = " ";
         Assert.False(Validator.TryValidateObject(dto, new ValidationContext(dto), [], true));
     }
+    [Fact]
+    public void SingletonMenuUsesAnExplicitKeyAndConcurrencyTokenOnBothProviders()
+    {
+        using var sql = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer("Server=localhost;Database=MetadataOnly;Trusted_Connection=True").Options);
+        using var pg = new PostgresDbContext(new DbContextOptionsBuilder<PostgresDbContext>().UseNpgsql("Host=localhost;Database=MetadataOnly").Options);
+        foreach (var db in new ApplicationDbContext[] { sql, pg })
+        {
+            var entity = db.Model.FindEntityType(typeof(K_Sweet_Kreations_Co_Backend_API.Models.CakeMenuSettings))!;
+            Assert.Equal(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.Never, entity.FindProperty("Id")!.ValueGenerated);
+            Assert.True(entity.FindProperty("Revision")!.IsConcurrencyToken);
+        }
+    }
 }
