@@ -1,0 +1,18 @@
+{
+  "revision": "initial",
+  "sizes": [
+    { "name": "15 cm · 3 layers", "startingPrice": 650, "servings": "8–12 servings", "note": "Also available in a heart shape." },
+    { "name": "15 cm · 4 layers", "startingPrice": 750, "servings": "10–14 servings", "note": "" },
+    { "name": "18 cm · 3 layers", "startingPrice": 900, "servings": "12–16 servings", "note": "" },
+    { "name": "18 cm · 4 layers", "startingPrice": 1000, "servings": "14–20 servings", "note": "" },
+    { "name": "20 cm · 3 layers", "startingPrice": 1200, "servings": "16–20 servings", "note": "" },
+    { "name": "20 cm · 4 layers", "startingPrice": 1300, "servings": "20–26 servings", "note": "" },
+    { "name": "12 cm Bento cake", "startingPrice": 450, "servings": "", "note": "Also available in a heart shape." },
+    { "name": "12 cm Bento + 5 cupcakes", "startingPrice": 600, "servings": "", "note": "Also available in a heart shape." },
+    { "name": "12 cm Bento + 8 cupcakes", "startingPrice": 750, "servings": "", "note": "Also available in a heart shape." }
+  ],
+  "classicFlavours": ["Vanilla & vanilla buttercream", "Chocolate & chocolate buttercream", "Red Velvet & Cream Cheese", "Carrot & Cream Cheese"],
+  "elevatedFlavours": ["Vanilla & Caramel", "Vanilla & Berry Compote", "Chocolate & Caramel", "Chocolate & Berry Compote", "Lemon, Blueberry & Cream Cheese", "Vanilla & Biscoff", "Lemon Poppyseed & Cream Cheese"],
+  "elevatedNote": "Elevated flavours incur an additional charge based on the size of the cake.",
+  "pricingNote": "The prices listed are starting prices. The final price will be based on the flavour, design and size of the cake. Serving estimates are a guide. A final quotation will be provided after your requirements are reviewed."
+}

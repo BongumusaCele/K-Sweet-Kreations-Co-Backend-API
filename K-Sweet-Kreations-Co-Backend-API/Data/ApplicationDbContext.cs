@@ -34,6 +34,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Data
         public DbSet<CustomerReview> CustomerReviews { get; set; }
         public DbSet<WebsiteSubmission> WebsiteSubmissions { get; set; }
         public DbSet<CakeInspiration> CakeInspirations { get; set; }
+        public DbSet<CakeMenuSettings> CakeMenuSettings { get; set; }
         public DbSet<StitchCheckout> StitchCheckouts { get; set; }
 
 
