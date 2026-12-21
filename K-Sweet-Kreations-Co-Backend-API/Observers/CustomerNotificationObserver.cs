@@ -1,4 +1,4 @@
-﻿
+
 using K_Sweet_Kreations_Co_Backend_API.Data;
 using K_Sweet_Kreations_Co_Backend_API.Models;
 
@@ -18,6 +18,8 @@ namespace K_Sweet_Kreations_Co_Backend_API.Observers
             OrderStatusChangedEvent orderEvent,
             CancellationToken cancellationToken = default)
         {
+            if (orderEvent.CustomerId is not int customerId) return;
+
             string title = "Order Status Updated";
 
             string message = orderEvent.NewStatus switch
@@ -46,7 +48,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Observers
 
             var notification = new CustomerNotification
             {
-                CustomerId = orderEvent.CustomerId,
+                CustomerId = customerId,
                 OrderId = orderEvent.OrderId,
                 Title = title,
                 Message = message,

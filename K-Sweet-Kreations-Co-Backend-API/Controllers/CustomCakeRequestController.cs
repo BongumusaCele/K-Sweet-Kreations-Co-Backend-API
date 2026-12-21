@@ -191,7 +191,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Controllers
                 {
                     r.CustomCakeRequestId,
                     r.CustomerId,
-                    CustomerName = r.Customer.FullName,
+                    CustomerName = r.Customer != null ? r.Customer.FullName : r.ContactName,
                     r.ConsultantId,
                     r.CakeSize,
                     r.Flavour,

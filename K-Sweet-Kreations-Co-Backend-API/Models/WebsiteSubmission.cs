@@ -9,4 +9,6 @@ public class WebsiteSubmission
     public int CustomerId { get; set; }
     [MaxLength(20)] public string Kind { get; set; } = "";
     [MaxLength(64)] public string PayloadHash { get; set; } = "";
+    // The order or request this submission created, so a retry can return it again.
+    public int? RecordId { get; set; }
 }

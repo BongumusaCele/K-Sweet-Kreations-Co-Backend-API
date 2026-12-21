@@ -3,11 +3,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace K_Sweet_Kreations_Co_Backend_API.Data
 {
-    public class ApplicationDbContext : DbContext
+    public partial class ApplicationDbContext : DbContext
     {
-        public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
+        private readonly IConfiguration? emailConfiguration;
+        public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, IConfiguration? configuration = null)
+            : this((DbContextOptions)options, configuration)
+        { }
+        protected ApplicationDbContext(DbContextOptions options, IConfiguration? configuration)
             : base(options)
         {
+            emailConfiguration = configuration;
         }
 
         public DbSet<UserAccount> UserAccounts { get; set; }
@@ -28,15 +33,30 @@ namespace K_Sweet_Kreations_Co_Backend_API.Data
         public DbSet<BlockedCollectionDate> BlockedCollectionDates { get; set; }
         public DbSet<CustomerReview> CustomerReviews { get; set; }
         public DbSet<WebsiteSubmission> WebsiteSubmissions { get; set; }
+        public DbSet<CakeInspiration> CakeInspirations { get; set; }
+        public DbSet<StitchCheckout> StitchCheckouts { get; set; }
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<EmailDelivery>().HasIndex(e => e.EventKey).IsUnique();
+            modelBuilder.Entity<EmailDelivery>().HasIndex(e => new { e.State, e.NextAttemptAt });
+            modelBuilder.Entity<StitchCheckout>().HasOne(c => c.Order).WithMany(o => o.StitchCheckouts).HasForeignKey(c => c.OrderId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<StitchCheckout>().HasIndex(c => c.Reference).IsUnique();
+            modelBuilder.Entity<StitchCheckout>().HasIndex(c => c.ProviderPaymentId).IsUnique().HasFilter("[ProviderPaymentId] IS NOT NULL");
+            modelBuilder.Entity<StitchCheckout>().HasIndex(c => c.MessageId).IsUnique().HasFilter("[MessageId] IS NOT NULL");
+            modelBuilder.Entity<StitchCheckout>().HasIndex(c => c.OrderId).IsUnique().HasFilter("[State] IN ('Creating', 'Pending', 'Uncertain')");
+            modelBuilder.Entity<CakeInspiration>().HasIndex(c => c.OrderId).IsUnique();
+            modelBuilder.Entity<CakeInspiration>().HasOne(c => c.Order).WithMany()
+                .HasForeignKey(c => c.OrderId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<WebsiteSubmission>().HasKey(s => new { s.CustomerId, s.Kind, s.Id });
             modelBuilder.Entity<CustomerOrder>().HasIndex(o => o.QuotationId)
                 .IsUnique().HasFilter("[QuotationId] IS NOT NULL");
             modelBuilder.Entity<CustomerOrder>().HasIndex(o => o.RequestId)
                 .IsUnique().HasFilter("[RequestId] IS NOT NULL");
+            modelBuilder.Entity<CustomerOrder>().HasIndex(o => o.TrackingCodeHash);
+            modelBuilder.Entity<CustomCakeRequest>().HasIndex(r => r.TrackingCodeHash);
             modelBuilder.Entity<BlockedCollectionDate>().HasIndex(d => d.Date).IsUnique();
             modelBuilder.Entity<Payment>().HasIndex(p => p.PaymentReference)
                 .IsUnique().HasFilter("[PaymentReference] IS NOT NULL");
