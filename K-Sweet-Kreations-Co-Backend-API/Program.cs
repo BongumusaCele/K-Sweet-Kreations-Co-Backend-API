@@ -23,19 +23,39 @@ using K_Sweet_Kreations_Co_Backend_API.Controllers;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.DataProtection;
 
 var builder = WebApplication.CreateBuilder(args);
+// Migration credentials are only selected for the explicit deployment command.
+if (args.Contains("--initialize-database") && builder.Configuration.GetConnectionString("MigrationConnection") is string migrationConnection)
+    builder.Configuration["ConnectionStrings:DefaultConnection"] = migrationConnection;
+if (builder.Configuration.GetValue<bool>("Hosting:BehindProxy"))
+{
+    // Opt in only behind the platform ingress. Trust one hop; do not forward Host.
+    builder.Services.Configure<ForwardedHeadersOptions>(options => {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+    });
+}
 
 
 
 // Configure SQL Server database
-builder.Services.AddDbContext<ApplicationDbContext>(options =>
+if (string.Equals(builder.Configuration["Database:Provider"], "PostgreSQL", StringComparison.OrdinalIgnoreCase))
 {
-    if (builder.Environment.IsEnvironment("Testing"))
-        options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection"));
-    else options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection"));
-});
-
+    builder.Services.AddDbContext<PostgresDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+    builder.Services.AddScoped<ApplicationDbContext>(services => services.GetRequiredService<PostgresDbContext>());
+}
+else
+{
+    builder.Services.AddDbContext<ApplicationDbContext>(options => {
+        if (builder.Environment.IsEnvironment("Testing")) options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection"));
+        else options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection"));
+    });
+}
 // Configure API controllers
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
@@ -169,7 +189,36 @@ builder.Services.AddScoped<
 
 
 
+builder.Services.AddHttpClient<StitchClient>(client => { client.BaseAddress = new Uri("https://express.stitch.money"); client.Timeout = TimeSpan.FromSeconds(12); });
+builder.Services.AddScoped<StitchPayments>();
+var protection = builder.Services.AddDataProtection();
+if (builder.Configuration.GetValue<bool>("Hosting:PersistKeysToDatabase"))
+    protection.SetApplicationName("KSweetKreations").PersistKeysToDbContext<ApplicationDbContext>();
+else if (builder.Configuration["Hosting:DataProtectionPath"] is string keyPath && !string.IsNullOrWhiteSpace(keyPath))
+{
+    Directory.CreateDirectory(keyPath);
+    protection.SetApplicationName("KSweetKreations").PersistKeysToFileSystem(new DirectoryInfo(keyPath));
+}
+builder.Services.AddScoped<CheckoutReturnStore>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<StitchReconciliationBatch>();
+builder.Services.AddHostedService<StitchReconciliationWorker>();
+if (builder.Configuration.GetValue<bool>("Brevo:Enabled"))
+{
+    if (string.IsNullOrWhiteSpace(builder.Configuration["Brevo:ApiKey"]) ||
+        !EmailEvents.ValidAddress(builder.Configuration["Brevo:SenderEmail"]) ||
+        !EmailEvents.ValidAddress(builder.Configuration["Brevo:BusinessEmail"]) ||
+        !Uri.TryCreate(builder.Configuration["Brevo:WebsiteUrl"], UriKind.Absolute, out var emailWebsite) ||
+        emailWebsite.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(emailWebsite.Query) ||
+        !string.IsNullOrEmpty(emailWebsite.Fragment) || !string.IsNullOrEmpty(emailWebsite.UserInfo) ||
+        (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing") && emailWebsite.Scheme != "https"))
+        throw new InvalidOperationException("Brevo email is enabled but its sender, secret, business inbox or website URL is missing or invalid.");
+}
+builder.Services.AddHttpClient<BrevoEmailClient>(client => client.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddScoped<EmailDeliveryBatch>();
+builder.Services.AddHostedService<EmailDeliveryWorker>();
 var app = builder.Build();
+if (builder.Configuration.GetValue<bool>("Hosting:BehindProxy")) app.UseForwardedHeaders();
 
 app.Use(async (context, next) => {
     if (app.Configuration["Website:RedirectOrigin"] is string destination && Uri.TryCreate(destination, UriKind.Absolute, out var target) &&
@@ -183,6 +232,11 @@ app.Use(async (context, next) => {
 });
 
 // Explicit deployment command; HTTP startup never applies schema changes.
+if (args.Contains("--verify-railway"))
+{
+    Environment.ExitCode = await DeploymentVerification.Run(app.Services);
+    return;
+}
 if (args.Contains("--verify-media-storage"))
 {
     var storage = app.Services.GetRequiredService<MediaStorage>();
@@ -256,8 +310,11 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapGet("/payment-return", () => Results.Redirect("/#payment-return")).AllowAnonymous();
 app.MapGet("/api/health", async (ApplicationDbContext db) => {
     try {
+        if (db.Database.IsNpgsql() && (await db.Database.GetPendingMigrationsAsync()).Any())
+            return Results.Json(new { status = "migration-required" }, statusCode: 503);
         return await db.Database.CanConnectAsync()
             ? Results.Ok(new { status = "healthy" })
             : Results.Json(new { status = "unavailable" }, statusCode: 503);

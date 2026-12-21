@@ -13,7 +13,7 @@ const directory = mkdtempSync(join(tmpdir(), 'ksk-integration-'))
 mkdirSync(join(directory, 'wwwroot'))
 const child = spawn('dotnet', [join(project, 'bin/Debug/net10.0/K-Sweet-Kreations-Co-Backend-API.dll'), '--urls', 'http://127.0.0.1:5089'], {
   cwd: project, stdio: 'inherit', windowsHide: true,
-  env: { ...process.env, ASPNETCORE_ENVIRONMENT: 'Testing',
+  env: { ...process.env, ASPNETCORE_ENVIRONMENT: 'Testing', Payments__LegacyEftEnabled: 'true',
     ConnectionStrings__DefaultConnection: `Data Source=${join(directory, 'test.db')}`,
     Jwt__Key: randomBytes(64).toString('hex'), SeedAdmin__Enabled: 'true',
     SeedAdmin__Email: 'admin@integration.test', SeedAdmin__Password: 'IntegrationOnly123!',

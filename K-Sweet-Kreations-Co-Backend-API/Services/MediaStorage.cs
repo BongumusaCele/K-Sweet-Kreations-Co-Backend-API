@@ -1,3 +1,6 @@
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
@@ -7,6 +10,11 @@ namespace K_Sweet_Kreations_Co_Backend_API.Services;
 // Containers stay private. Only the application's authorized endpoints serve files.
 public class MediaStorage(IWebHostEnvironment environment, IConfiguration configuration)
 {
+    private readonly AmazonS3Client? S3 = string.IsNullOrWhiteSpace(configuration["Storage:S3Endpoint"]) ? null
+        : new AmazonS3Client(new BasicAWSCredentials(configuration["Storage:S3AccessKey"], configuration["Storage:S3SecretKey"]),
+            new AmazonS3Config { ServiceURL = configuration["Storage:S3Endpoint"], AuthenticationRegion = configuration["Storage:S3Region"] ?? "auto",
+                ForcePathStyle = configuration.GetValue<bool>("Storage:S3ForcePathStyle") });
+    private readonly string? Bucket = configuration["Storage:S3Bucket"];
     private readonly BlobServiceClient? Client = string.IsNullOrWhiteSpace(configuration["Storage:BlobConnectionString"])
         ? null : new BlobServiceClient(configuration["Storage:BlobConnectionString"]);
     public string Folder(string kind) => kind == "products"
@@ -17,6 +25,12 @@ public class MediaStorage(IWebHostEnvironment environment, IConfiguration config
 
     public async Task Save(string kind, string name, Stream input)
     {
+        if (S3 != null)
+        {
+            await S3.PutObjectAsync(new PutObjectRequest { BucketName = Bucket, Key = Key(kind, name), InputStream = input,
+                ContentType = PrivateImageStore.Mime(name), AutoCloseStream = false });
+            return;
+        }
         if (Client is { } client)
         {
             var blob = client.GetBlobContainerClient(Container(kind)).GetBlobClient(Key(kind, name));
@@ -29,6 +43,11 @@ public class MediaStorage(IWebHostEnvironment environment, IConfiguration config
     }
     public async Task<Stream?> Open(string kind, string name)
     {
+        if (S3 != null)
+        {
+            try { var response = await S3.GetObjectAsync(new GetObjectRequest { BucketName = Bucket, Key = Key(kind, name) }); return response.ResponseStream; }
+            catch (AmazonS3Exception e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }
+        }
         if (Client is { } client)
         {
             try { return (await client.GetBlobContainerClient(Container(kind)).GetBlobClient(Key(kind, name)).DownloadStreamingAsync()).Value.Content; }
@@ -39,6 +58,7 @@ public class MediaStorage(IWebHostEnvironment environment, IConfiguration config
     }
     public async Task Delete(string kind, string name)
     {
+        if (S3 != null) { await S3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = Bucket, Key = Key(kind, name) }); return; }
         if (Client is { } client) await client.GetBlobContainerClient(Container(kind)).GetBlobClient(Key(kind, name)).DeleteIfExistsAsync();
         var path = Path.Combine(Folder(kind), Path.GetFileName(name));
         if (File.Exists(path)) File.Delete(path);

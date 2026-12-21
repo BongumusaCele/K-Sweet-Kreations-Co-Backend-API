@@ -10,15 +10,18 @@ public class ContactDetails
 public class CollectionDetails : ContactDetails
 {
     public Guid SubmissionId { get; set; }
+    // Required for guest checkout (the bakery's only way to reach them); ignored for signed-in customers.
+    [EmailAddress, StringLength(150)] public string? Email { get; set; }
     [Required] public string Date { get; set; } = "";
     [Required] public string Time { get; set; } = "";
 }
 public class WebsiteRequestDto : CollectionDetails
 {
+    public int? InspirationId { get; set; }
     [Required, StringLength(50)] public string Size { get; set; } = "";
     [Required, StringLength(100)] public string Flavour { get; set; } = "";
     [Required, StringLength(100)] public string Filling { get; set; } = "";
-    [StringLength(1000)] public string Comments { get; set; } = "";
+    [Required(ErrorMessage = "Tell us about your cake design."), StringLength(1000)] public string Comments { get; set; } = "";
 }
 public class CheckoutItem
 {
@@ -57,6 +60,10 @@ public class WebsiteEnquiryDto
     [Required, EmailAddress, StringLength(150)] public string Email { get; set; } = "";
     [Required, StringLength(200)] public string Subject { get; set; } = "";
     [Required, StringLength(2000, MinimumLength = 10)] public string Message { get; set; } = "";
+}
+public class WebsiteClaimDto
+{
+    [Required, StringLength(30)] public string Code { get; set; } = "";
 }
 public class WebsiteReviewDto
 {

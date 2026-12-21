@@ -9,28 +9,95 @@ using K_Sweet_Kreations_Co_Backend_API.Models;
 using K_Sweet_Kreations_Co_Backend_API.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace K_Sweet_Kreations_Co_Backend_API.Controllers;
 
 [ApiController, Route("api/website"), Authorize]
-public class WebsiteController(ApplicationDbContext db, WebsiteService service, PrivateImageStore images) : ControllerBase
+public class WebsiteController(ApplicationDbContext db, WebsiteService service, PrivateImageStore images, IConfiguration configuration, CheckoutReturnStore? returns = null) : ControllerBase
 {
     private int UserId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
     private bool Team => User.IsInRole("Admin") || User.IsInRole("Staff");
-    private async Task<bool> Replayed(string kind, CollectionDetails dto)
+    private bool SignedIn => User.Identity?.IsAuthenticated == true;
+    // The account acting, or null for a guest using a tracking code.
+    private int? Actor => SignedIn ? UserId : null;
+    private const string NoTrackingMatch = "No order matches this tracking code. Check the code and try again.";
+
+    // Retrying an identical submission refers to the record it created instead of creating another.
+    // Guests share owner 0; their random submission identifiers keep them apart.
+    private async Task<(WebsiteSubmission Submission, bool Replay)> Submission(string kind, CollectionDetails dto)
     {
         if (dto.SubmissionId == Guid.Empty) throw new WebsiteException(400, "A submission identifier is required. Reload the form and try again.");
         var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(dto, dto.GetType())));
-        var previous = await db.WebsiteSubmissions.FindAsync(UserId, kind, dto.SubmissionId);
+        var owner = Actor ?? 0;
+        var previous = await db.WebsiteSubmissions.FindAsync(owner, kind, dto.SubmissionId);
         if (previous != null)
         {
             if (previous.PayloadHash != hash) throw new WebsiteException(409, "This submission was already saved with different details. Check your orders before starting a new form.");
-            return true;
+            return (previous, true);
         }
-        db.WebsiteSubmissions.Add(new WebsiteSubmission { CustomerId = UserId, Kind = kind, Id = dto.SubmissionId, PayloadHash = hash });
-        return false;
+        var submission = new WebsiteSubmission { CustomerId = owner, Kind = kind, Id = dto.SubmissionId, PayloadHash = hash };
+        db.WebsiteSubmissions.Add(submission);
+        return (submission, false);
     }
+
+    // Orders and quote requests are open to guests and Customers, but not to bakery accounts.
+    // A session cookie that no longer authenticates is reported instead of silently becoming a guest order.
+    private IActionResult? GuestOrCustomerProblem(CollectionDetails dto)
+    {
+        if (!SignedIn && Request.Cookies.ContainsKey("ksk_session"))
+        {
+            Response.Cookies.Delete("ksk_session", new CookieOptions { Path = "/api" });
+            return Unauthorized(new { message = "Your session has expired. Please sign in again." });
+        }
+        if (SignedIn && !User.IsInRole("Customer"))
+            throw new WebsiteException(403, "Bakery accounts cannot place customer orders.");
+        if (!SignedIn && string.IsNullOrWhiteSpace(dto.Email))
+            throw new WebsiteException(400, "Enter your email address so the bakery can reach you.");
+        return null;
+    }
+
+    // Saves a new order or request (or finds the one a retry refers to) and tells the browser how to reach it.
+    // Only the hash of a guest's tracking code is stored, so every successful response issues a new code;
+    // a retry whose first response was lost therefore replaces the code nobody received.
+    private async Task<IActionResult> Submit<T>(string kind, CollectionDetails dto, Func<Task<T>> create,
+        Func<int, Task<T?>> find, Func<T, int> key) where T : class, IGuestTrackable
+    {
+        if (GuestOrCustomerProblem(dto) is IActionResult problem) return problem;
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var (submission, replay) = await Submission(kind, dto);
+        var record = !replay ? await create() : submission.RecordId is int existing ? await find(existing) : null;
+        string? code = null;
+        if (record is { CustomerId: null })
+        {
+            code = GuestTracking.NewCode();
+            record.TrackingCodeHash = GuestTracking.Hash(code);
+        }
+        await db.SaveChangesAsync();
+        if (!replay && record != null)
+        {
+            submission.RecordId = key(record);
+            await db.SaveChangesAsync();
+        }
+        await transaction.CommitAsync();
+        int? id = record == null ? null : key(record);
+        if (kind == "order" && id.HasValue) returns?.Remember(HttpContext, id.Value, Actor, code == null ? null : GuestTracking.Format(code));
+        return Ok(new
+        {
+            id,
+            reference = kind == "order" && id is int orderId ? WebsiteService.Reference(orderId) : null,
+            trackingCode = code == null ? null : GuestTracking.Format(code)
+        });
+    }
+
+    // Guests prove access with the tracking code in a header, so it stays out of URLs and server logs.
+    private string GuestCodeHash()
+    {
+        var code = GuestTracking.Normalize(Request.Headers["X-Tracking-Code"].ToString());
+        return code == null ? throw new WebsiteException(404, NoTrackingMatch) : GuestTracking.Hash(code);
+    }
+
     // Every mutation runs in a serializable transaction. Unique indexes protect
     // quotation conversion and payment references even across simultaneous requests.
     private async Task<IActionResult> Write(Func<Task> operation)
@@ -53,10 +120,9 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
         return Ok(await service.Snapshot(User.Identity?.IsAuthenticated == true ? UserId : null, User.FindFirstValue(ClaimTypes.Role)));
     }
 
-    [HttpPost("orders"), Authorize(Roles = "Customer")]
-    public Task<IActionResult> Checkout(WebsiteCheckoutDto dto) => Write(async () =>
+    [HttpPost("orders"), AllowAnonymous, EnableRateLimiting("identity")]
+    public Task<IActionResult> Checkout(WebsiteCheckoutDto dto) => Submit("order", dto, async () =>
     {
-        if (await Replayed("order", dto)) return;
         if (dto.Items.Select(i => i.Id).Distinct().Count() != dto.Items.Count) throw new WebsiteException(400, "Combine duplicate cart items.");
         var date = WebsiteRules.Collection(dto.Date, dto.Time, false, await service.Blocked());
         var ids = dto.Items.Select(i => i.Id).ToArray();
@@ -64,7 +130,8 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
         if (products.Count != dto.Items.Count) throw new WebsiteException(409, "An item is no longer available. Update your cart.");
         var order = new CustomerOrder
         {
-            CustomerId = UserId,
+            CustomerId = Actor,
+            GuestEmail = SignedIn ? null : dto.Email!.Trim().ToLowerInvariant(),
             ContactName = dto.Name.Trim(),
             ContactPhone = dto.Phone.Trim(),
             Instructions = dto.Instructions.Trim(),
@@ -79,39 +146,82 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
         }
         order.TotalAmount = order.OrderItems.Sum(i => i.UnitPrice * i.Quantity);
         if (order.TotalAmount > 99999999.99m) throw new WebsiteException(400, "This order exceeds the maximum total. Contact the bakery.");
-        WebsiteService.History(order, order.OrderStatus, UserId);
+        WebsiteService.History(order, order.OrderStatus, Actor);
         db.CustomerOrders.Add(order);
-    });
+        return order;
+    }, id => db.CustomerOrders.FirstOrDefaultAsync(o => o.OrderId == id), o => o.OrderId);
 
-    [HttpPost("requests"), Authorize(Roles = "Customer"), RequestSizeLimit(3 * 1024 * 1024)]
+    [HttpPost("requests"), AllowAnonymous, EnableRateLimiting("identity"), RequestSizeLimit(3 * 1024 * 1024)]
     public async Task<IActionResult> CreateRequest([FromForm] WebsiteRequestDto dto, IFormFile? file)
     {
         string? stored = null;
         try
         {
-            return await Write(async () =>
+            return await Submit("request", dto, async () =>
             {
-                if (await Replayed("request", dto)) return;
                 var date = WebsiteRules.Collection(dto.Date, dto.Time, true, await service.Blocked());
                 if (file != null) stored = await images.Save(file, "custom-cakes");
+                var inspiration = dto.InspirationId.HasValue
+                    ? await db.CakeInspirations.AsNoTracking().FirstOrDefaultAsync(c => c.Id == dto.InspirationId && c.Published)
+                        ?? throw new WebsiteException(400, "This inspiration is no longer available. Choose another cake.")
+                    : null;
+                if (file == null && inspiration == null) throw new WebsiteException(400, "Add an inspiration image for your cake design.");
+                var design = inspiration == null ? dto.Comments.Trim() : $"Inspired by cake #{inspiration.Id}: {inspiration.Title}. {dto.Comments.Trim()}";
+                if (design.Length > 1000) throw new WebsiteException(400, "Shorten your design notes to leave room for the inspiration reference.");
                 var request = new CustomCakeRequest
                 {
-                    CustomerId = UserId,
+                    CustomerId = Actor,
+                    GuestEmail = SignedIn ? null : dto.Email!.Trim().ToLowerInvariant(),
                     ContactName = dto.Name.Trim(),
                     ContactPhone = dto.Phone.Trim(),
                     CakeSize = dto.Size.Trim(),
                     Flavour = dto.Flavour.Trim(),
                     Filling = dto.Filling.Trim(),
-                    CustomizationDetails = dto.Comments.Trim(),
+                    CustomizationDetails = design,
                     CollectionDateTime = date,
                     Status = "Submitted"
                 };
                 if (stored != null) request.CustomCakeImages.Add(new CustomCakeImage { StoredFileName = stored, ImageUrl = "private" });
                 db.CustomCakeRequests.Add(request);
-            });
+                return request;
+            }, id => db.CustomCakeRequests.FirstOrDefaultAsync(r => r.CustomCakeRequestId == id), r => r.CustomCakeRequestId);
         }
         catch { if (stored != null) await images.Delete("custom-cakes", stored); throw; }
     }
+
+    // Guest tracking: one code opens the guest's request and/or order. Rate-limited like sign-in.
+    [HttpGet("guest"), AllowAnonymous, EnableRateLimiting("identity")]
+    public async Task<IActionResult> GuestRecords() =>
+        Ok(await service.GuestRecords(GuestCodeHash()) ?? throw new WebsiteException(404, NoTrackingMatch));
+
+    [HttpPost("guest/requests/{id:int}/respond"), AllowAnonymous, EnableRateLimiting("identity")]
+    public Task<IActionResult> GuestRespond(int id, WebsiteStatusDto dto) => Write(async () =>
+        await RespondToQuote(await service.GuestRequest(id, GuestCodeHash()), dto));
+
+    [HttpPost("guest/orders/{id:int}/cancel"), AllowAnonymous, EnableRateLimiting("identity")]
+    public Task<IActionResult> GuestCancel(int id) => Write(async () =>
+        RequestCancellation(await service.GuestOrder(id, GuestCodeHash())));
+
+    [HttpPost("guest/orders/{id:int}/proof"), AllowAnonymous, EnableRateLimiting("identity"), RequestSizeLimit(6 * 1024 * 1024)]
+    public Task<IActionResult> GuestProof(int id, IFormFile file, [FromForm, System.ComponentModel.DataAnnotations.Required,
+        System.ComponentModel.DataAnnotations.StringLength(100)] string reference) =>
+        SubmitProof(() => service.GuestOrder(id, GuestCodeHash()), file, reference);
+
+    // A signed-in Customer adds guest orders to their account by proving they hold the tracking code.
+    // Matching by email alone would let anyone who registers with someone else's address see their orders.
+    [HttpPost("claim"), Authorize(Roles = "Customer"), EnableRateLimiting("identity")]
+    public Task<IActionResult> Claim(WebsiteClaimDto dto) => Write(async () =>
+    {
+        var code = GuestTracking.Normalize(dto.Code) ?? throw new WebsiteException(404, NoTrackingMatch);
+        var hash = GuestTracking.Hash(code);
+        var orders = await db.CustomerOrders.Where(o => o.TrackingCodeHash == hash).ToListAsync();
+        var requests = await db.CustomCakeRequests.Where(r => r.TrackingCodeHash == hash).ToListAsync();
+        var records = orders.Cast<IGuestTrackable>().Concat(requests).ToList();
+        if (records.Count == 0) throw new WebsiteException(404, NoTrackingMatch);
+        if (records.Any(r => r.CustomerId != null && r.CustomerId != UserId))
+            throw new WebsiteException(409, "This order is already linked to another account.");
+        foreach (var record in records) record.CustomerId = UserId;
+    });
 
     [HttpPost("requests/{id:int}/quote"), Authorize(Roles = "Admin,Staff")]
     public Task<IActionResult> Quote(int id, WebsiteQuoteDto dto) => Write(async () =>
@@ -144,8 +254,12 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
 
     [HttpPost("requests/{id:int}/respond"), Authorize(Roles = "Customer")]
     public Task<IActionResult> Respond(int id, WebsiteStatusDto dto) => Write(async () =>
+        await RespondToQuote(await service.Request(id, UserId, false), dto));
+
+    // Shared by Customers and guests. An accepted quote becomes one order that inherits the request's
+    // owner, guest email and tracking code, so a guest follows it with the code they already have.
+    private async Task RespondToQuote(CustomCakeRequest request, WebsiteStatusDto dto)
     {
-        var request = await service.Request(id, UserId, false);
         var quote = request.Quotations.OrderByDescending(q => q.CreatedAt).ThenByDescending(q => q.QuotationId).FirstOrDefault();
         if (request.Status != "Quoted" || quote?.Status != "Quoted" || quote.ExpiresAt == null || quote.ExpiresAt <= DateTime.UtcNow)
             throw new WebsiteException(409, "This quotation is no longer available. Ask the bakery to review it.");
@@ -154,12 +268,14 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
         {
             if (request.CollectionDateTime <= DateTime.UtcNow || (await service.Blocked()).Contains(WebsiteService.Date(request.CollectionDateTime)))
                 throw new WebsiteException(409, "Collection is no longer available. Contact the bakery.");
-            if (await db.CustomerOrders.AnyAsync(o => o.RequestId == id || o.QuotationId == quote.QuotationId)) throw new WebsiteException(409, "An order already exists for this request.");
+            if (await db.CustomerOrders.AnyAsync(o => o.RequestId == request.CustomCakeRequestId || o.QuotationId == quote.QuotationId)) throw new WebsiteException(409, "An order already exists for this request.");
             var order = new CustomerOrder
             {
-                CustomerId = UserId,
+                CustomerId = request.CustomerId,
+                GuestEmail = request.GuestEmail,
+                TrackingCodeHash = request.TrackingCodeHash,
                 QuotationId = quote.QuotationId,
-                RequestId = id,
+                RequestId = request.CustomCakeRequestId,
                 ContactName = request.ContactName,
                 ContactPhone = request.ContactPhone,
                 Instructions = request.CustomizationDetails ?? "",
@@ -168,16 +284,17 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
                 OrderStatus = "Awaiting confirmation",
                 SlotApproved = true
             };
-            WebsiteService.History(order, order.OrderStatus, UserId);
+            WebsiteService.History(order, order.OrderStatus, Actor);
             db.CustomerOrders.Add(order);
         }
         request.Status = quote.Status = dto.Status;
-    });
+    }
 
     [HttpPatch("orders/{id:int}/status"), Authorize(Roles = "Admin,Staff")]
     public Task<IActionResult> OrderStatus(int id, WebsiteStatusDto dto) => Write(async () =>
     {
         var order = await service.Order(id, UserId, true);
+        if (dto.Status == "Cancelled" && await db.StitchCheckouts.AnyAsync(c => c.OrderId == id && (c.State == "Creating" || c.State == "Pending" || c.State == "Uncertain"))) throw new WebsiteException(409, "Cancel the active checkout before cancelling this order.");
         WebsiteRules.Transition(order, dto.Status, User.IsInRole("Admin"));
         order.OrderStatus = dto.Status;
         WebsiteService.History(order, dto.Status, UserId);
@@ -192,28 +309,38 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
             throw new WebsiteException(409, "Collection is unavailable. Contact the customer.");
         order.SlotApproved = true;
         WebsiteService.History(order, "Collection approved", UserId);
+        if (order.Payments.Any(p => p.PaymentMethod.StartsWith("Stitch"))) WebsiteService.ConfirmPaidOrder(order, UserId);
     });
 
     [HttpPost("orders/{id:int}/cancel"), Authorize(Roles = "Customer")]
     public Task<IActionResult> Cancel(int id) => Write(async () =>
+        RequestCancellation(await service.Order(id, UserId, false)));
+
+    private static void RequestCancellation(CustomerOrder order)
     {
-        var order = await service.Order(id, UserId, false);
         if (order.OrderStatus is "Cancelled" or "Collected") throw new WebsiteException(409, "This order is closed.");
         order.CancelRequested = true;
-    });
+    }
 
     [HttpPost("orders/{id:int}/proof"), Authorize(Roles = "Customer"), RequestSizeLimit(6 * 1024 * 1024)]
-    public async Task<IActionResult> Proof(int id, IFormFile file, [FromForm, System.ComponentModel.DataAnnotations.Required,
-        System.ComponentModel.DataAnnotations.StringLength(100)] string reference)
+    public Task<IActionResult> Proof(int id, IFormFile file, [FromForm, System.ComponentModel.DataAnnotations.Required,
+        System.ComponentModel.DataAnnotations.StringLength(100)] string reference) =>
+        SubmitProof(() => service.Order(id, UserId, false), file, reference);
+
+    // Shared by Customers and guests: one pending EFT proof at a time, deposit first for custom orders.
+    private async Task<IActionResult> SubmitProof(Func<Task<CustomerOrder>> load, IFormFile file, string reference)
     {
+        if (!configuration.GetValue<bool>("Payments:LegacyEftEnabled")) throw new WebsiteException(410, "Use secure online checkout to pay for this order.");
         string? stored = null;
         try
         {
             return await Write(async () =>
             {
-                var order = await service.Order(id, UserId, false);
+                var order = await load();
                 var paid = WebsiteRules.Paid(order);
                 if (order.OrderStatus is "Cancelled" or "Collected" || paid >= order.TotalAmount) throw new WebsiteException(409, "This order does not accept payments.");
+                if (await db.StitchCheckouts.AnyAsync(c => c.OrderId == order.OrderId && (c.State == "Creating" || c.State == "Pending" || c.State == "Uncertain")))
+                    throw new WebsiteException(409, "Check or cancel the Stitch checkout before submitting EFT proof.");
                 if (order.Payments.Any(p => p.PaymentStatus == "Pending")) throw new WebsiteException(409, "A payment is already awaiting verification.");
                 var normalized = reference.Trim().ToUpperInvariant();
                 if (await db.Payments.AnyAsync(p => p.PaymentReference == normalized)) throw new WebsiteException(409, "This payment reference has already been submitted.");
@@ -238,6 +365,7 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
             ?? throw new WebsiteException(404, "Payment not found.");
         if (dto.Status is not ("Verified" or "Rejected")) throw new WebsiteException(400, "Verify or reject the payment.");
         var order = payment.CustomerOrder;
+        if (payment.PaymentMethod != "EFT") throw new WebsiteException(400, "Gateway payments are confirmed by the payment provider.");
         if (payment.PaymentStatus != "Pending" || order.OrderStatus == "Cancelled") throw new WebsiteException(409, "This payment cannot be reviewed.");
         if (dto.Status == "Verified" && WebsiteRules.Paid(order) + payment.Amount > order.TotalAmount) throw new WebsiteException(409, "Payment exceeds the outstanding balance.");
         payment.PaymentStatus = dto.Status == "Verified" ? "Completed" : "Rejected";

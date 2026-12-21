@@ -269,7 +269,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Controllers
                 {
                     o.OrderId,
                     o.CustomerId,
-                    CustomerName = o.Customer.FullName,
+                    CustomerName = o.Customer != null ? o.Customer.FullName : o.ContactName,
                     o.QuotationId,
                     o.TotalAmount,
                     o.OrderStatus,

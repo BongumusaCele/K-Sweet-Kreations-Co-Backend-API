@@ -37,7 +37,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Middleware
                 }
 
                 context.Response.Clear();
-                var status = ex is WebsiteException website ? website.Status : ex is DbUpdateException ? 409 : 500;
+                var status = ex is WebsiteException website ? website.Status : ex is DbUpdateException || ex is Npgsql.PostgresException { SqlState: "40001" or "40P01" or "23505" } ? 409 : 500;
                 var message = ex is WebsiteException ? ex.Message : status == 409
                     ? "The record changed or already exists. Refresh and try again."
                     : "An unexpected error occurred. Please try again later.";
