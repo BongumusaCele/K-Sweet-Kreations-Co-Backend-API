@@ -2,10 +2,10 @@
 
 #nullable disable
 
-namespace K_Sweet_Kreations_Co_Backend_API.Migrations
+namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 {
     /// <inheritdoc />
-    public partial class EditableCakeMenuSqlServer : Migration
+    public partial class EditableCakeMenu : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -14,10 +14,9 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations
                 name: "CakeMenuSettings",
                 columns: table => new
                 {
-                    Id = table.Column<int>(type: "int", nullable: false)
-                        .Annotation("SqlServer:Identity", "1, 1"),
-                    Revision = table.Column<string>(type: "nvarchar(36)", maxLength: 36, nullable: false),
-                    MenuJson = table.Column<string>(type: "nvarchar(max)", nullable: false)
+                    Id = table.Column<int>(type: "integer", nullable: false),
+                    Revision = table.Column<string>(type: "character varying(36)", maxLength: 36, nullable: false),
+                    MenuJson = table.Column<string>(type: "text", nullable: false)
                 },
                 constraints: table =>
                 {

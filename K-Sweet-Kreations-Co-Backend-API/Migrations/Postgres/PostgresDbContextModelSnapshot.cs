@@ -40,7 +40,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
                     b.HasIndex("Date")
                         .IsUnique();
 
-                    b.ToTable("BlockedCollectionDates", (string)null);
+                    b.ToTable("BlockedCollectionDates");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.CakeInspiration", b =>
@@ -102,16 +102,13 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
                     b.HasIndex("OrderId")
                         .IsUnique();
 
-                    b.ToTable("CakeInspirations", (string)null);
+                    b.ToTable("CakeInspirations");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.CakeMenuSettings", b =>
                 {
                     b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<string>("MenuJson")
                         .IsRequired()
@@ -125,7 +122,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasKey("Id");
 
-                    b.ToTable("CakeMenuSettings", (string)null);
+                    b.ToTable("CakeMenuSettings");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.CustomCakeImage", b =>
@@ -155,7 +152,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("CustomCakeRequestId");
 
-                    b.ToTable("CustomCakeImages", (string)null);
+                    b.ToTable("CustomCakeImages");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.CustomCakeRequest", b =>
@@ -227,7 +224,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("TrackingCodeHash");
 
-                    b.ToTable("CustomCakeRequests", (string)null);
+                    b.ToTable("CustomCakeRequests");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.CustomerNotification", b =>
@@ -351,7 +348,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("TrackingCodeHash");
 
-                    b.ToTable("CustomerOrders", (string)null);
+                    b.ToTable("CustomerOrders");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.CustomerReview", b =>
@@ -388,7 +385,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasKey("Id");
 
-                    b.ToTable("CustomerReviews", (string)null);
+                    b.ToTable("CustomerReviews");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.EmailDelivery", b =>
@@ -451,7 +448,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("State", "NextAttemptAt");
 
-                    b.ToTable("EmailDeliveries", (string)null);
+                    b.ToTable("EmailDeliveries");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.Enquiry", b =>
@@ -497,7 +494,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("CustomerId");
 
-                    b.ToTable("Enquiries", (string)null);
+                    b.ToTable("Enquiries");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.OrderItem", b =>
@@ -526,7 +523,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("ProductId");
 
-                    b.ToTable("OrderItems", (string)null);
+                    b.ToTable("OrderItems");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.OrderStatusHistory", b =>
@@ -556,7 +553,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("OrderId");
 
-                    b.ToTable("OrderStatusHistories", (string)null);
+                    b.ToTable("OrderStatusHistories");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.Payment", b =>
@@ -609,7 +606,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
                         .IsUnique()
                         .HasFilter("\"PaymentReference\" IS NOT NULL");
 
-                    b.ToTable("Payments", (string)null);
+                    b.ToTable("Payments");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.Product", b =>
@@ -664,7 +661,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasKey("ProductId");
 
-                    b.ToTable("Products", (string)null);
+                    b.ToTable("Products");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.ProductImage", b =>
@@ -693,7 +690,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("ProductId");
 
-                    b.ToTable("ProductImages", (string)null);
+                    b.ToTable("ProductImages");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.Quotation", b =>
@@ -734,7 +731,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("CustomCakeRequestId");
 
-                    b.ToTable("Quotations", (string)null);
+                    b.ToTable("Quotations");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.StitchCheckout", b =>
@@ -797,7 +794,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
                     b.HasIndex("Reference")
                         .IsUnique();
 
-                    b.ToTable("StitchCheckouts", (string)null);
+                    b.ToTable("StitchCheckouts");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.UserAccount", b =>
@@ -845,7 +842,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
                     b.HasIndex("Email")
                         .IsUnique();
 
-                    b.ToTable("UserAccounts", (string)null);
+                    b.ToTable("UserAccounts");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.UserSession", b =>
@@ -876,7 +873,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("UserSessions", (string)null);
+                    b.ToTable("UserSessions");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.WebsiteSubmission", b =>
@@ -901,7 +898,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasKey("CustomerId", "Kind", "Id");
 
-                    b.ToTable("WebsiteSubmissions", (string)null);
+                    b.ToTable("WebsiteSubmissions");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>
@@ -920,7 +917,7 @@ namespace K_Sweet_Kreations_Co_Backend_API.Migrations.Postgres
 
                     b.HasKey("Id");
 
-                    b.ToTable("DataProtectionKeys", (string)null);
+                    b.ToTable("DataProtectionKeys");
                 });
 
             modelBuilder.Entity("K_Sweet_Kreations_Co_Backend_API.Models.CakeInspiration", b =>
