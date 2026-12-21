@@ -89,7 +89,7 @@ public static class EmailEvents
             var request = e.Entity;
             if (e.State == EntityState.Added) events.Add(async () => {
                 var key = $"request/{request.CustomCakeRequestId}/saved";
-                var details = $"Custom cake request #{request.CustomCakeRequestId}\nSize: {request.CakeSize}\nFlavour: {request.Flavour}\nFilling: {request.Filling}\nRequested collection: {Date(request.CollectionDateTime)}";
+                var details = $"Custom cake request #{request.CustomCakeRequestId}\nSize: {request.CakeSize}\nFlavour: {request.Flavour}{(string.IsNullOrWhiteSpace(request.Filling) ? "" : $"\nFilling: {request.Filling}")}\nRequested collection: {Date(request.CollectionDateTime)}";
                 await Queue(key, await Address(request.CustomerId, request.GuestEmail), "Custom cake request received", details + "\nThe bakery will review your inspiration and prepare a quote. This is not a confirmed booking. Keep your guest tracking code. Inspiration guides the design; exact replicas are not promised.");
                 await Queue(key, business, "New custom cake request", details + "\nSign in to review the customer's design information and prepare a quote.", true);
             });

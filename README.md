@@ -60,3 +60,7 @@ Changes follow `feature/*` -> PR to `develop` -> PR to `main`. Both integration 
 The frontend repository coordinates deployment. Its committed `deploy/railway/release.json` pins an exact backend commit already merged into this repository's GitHub `main`. Merging a backend change alone does not immediately deploy it: update that pin through the frontend's PR process. The coordinator verifies both main histories, runs both projects' checks, packages immutable Git archives and deploys through a main-only GitHub environment. Railway credentials are not needed by backend CI.
 
 New PostgreSQL migrations must be applied explicitly with a verified backup before the release cutover. Runtime uses the restricted application account; its readiness endpoint rejects a deployment with pending PostgreSQL migrations. Reverting application code does not automatically reverse database migrations.
+
+## Editable cake menu
+
+Admin manages the persistent custom-cake menu through PUT /api/website/cake-menu. Public snapshots include the versioned menu; stale saves return 409. Classic and elevated flavours are optional on quote requests, with no separate filling control in the website. Existing request details and prices are retained. Apply the provider-specific additive CakeMenuSettings migration before releasing; the runtime PostgreSQL role cannot apply migrations. Default menu data is embedded from Data/cake-menu-defaults.json and is superseded once Admin saves a menu.
