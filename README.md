@@ -50,3 +50,13 @@ dotnet test K-Sweet-Kreations-Co-Backend-API.slnx
 With the frontend checkout beside this repository, run `npm run test:integration` there after building this solution in Debug. The test launcher creates its own temporary SQLite database, signing key, Admin and private upload directory, and never connects to the configured SQL Server. SQL Server migrations still require staging validation.
 
 Card processing, notification delivery, password-recovery email and Staff MFA require additional integrations. EFT verification is a real authorised manual operation; a submitted proof is not counted as money received until Admin verifies it. Paid-order refunds remain manual.
+
+## Railway releases
+
+The Railway test store uses PostgreSQL with a separate migration history; the existing SQL Server setup remains supported. Store secrets in the hosting environment, never in Git. Public registration creates Customers; the first Admin is bootstrapped privately.
+
+Changes follow `feature/*` -> PR to `develop` -> PR to `main`. Both integration and release PRs run build/tests. Only `develop` may open a release PR into `main`.
+
+The frontend repository coordinates deployment. Its committed `deploy/railway/release.json` pins an exact backend commit already merged into this repository's GitHub `main`. Merging a backend change alone does not immediately deploy it: update that pin through the frontend's PR process. The coordinator verifies both main histories, runs both projects' checks, packages immutable Git archives and deploys through a main-only GitHub environment. Railway credentials are not needed by backend CI.
+
+New PostgreSQL migrations must be applied explicitly with a verified backup before the release cutover. Runtime uses the restricted application account; its readiness endpoint rejects a deployment with pending PostgreSQL migrations. Reverting application code does not automatically reverse database migrations.
