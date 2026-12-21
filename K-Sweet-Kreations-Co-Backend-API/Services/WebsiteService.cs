@@ -141,6 +141,7 @@ public class WebsiteService(ApplicationDbContext db, IConfiguration? configurati
                     published = c.Published, orderId = admin ? (int?)c.OrderId : null,
                     publicationApproved = admin ? (bool?)c.PublicationApproved : null
                 }),
+            cakeMenu = await CakeMenu.Read(db),
             products = products.Select(ProductView),
             blocked = await db.BlockedCollectionDates.OrderBy(d => d.Date).Select(d => d.Date).ToListAsync(),
             requests = requests.Select(r => RequestView(r)),

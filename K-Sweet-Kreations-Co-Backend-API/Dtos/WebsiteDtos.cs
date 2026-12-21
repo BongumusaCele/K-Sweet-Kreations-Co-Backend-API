@@ -19,8 +19,8 @@ public class WebsiteRequestDto : CollectionDetails
 {
     public int? InspirationId { get; set; }
     [Required, StringLength(50)] public string Size { get; set; } = "";
-    [Required, StringLength(100)] public string Flavour { get; set; } = "";
-    [Required, StringLength(100)] public string Filling { get; set; } = "";
+    [StringLength(100)] public string? Flavour { get; set; }
+    [StringLength(100)] public string? Filling { get; set; }
     [Required(ErrorMessage = "Tell us about your cake design."), StringLength(1000)] public string Comments { get; set; } = "";
 }
 public class CheckoutItem

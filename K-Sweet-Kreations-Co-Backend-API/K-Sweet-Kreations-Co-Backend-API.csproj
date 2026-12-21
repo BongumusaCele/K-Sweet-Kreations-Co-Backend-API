@@ -45,4 +45,5 @@
     <None Include=".github\workflows\dotnet-tests.yml" />
   </ItemGroup>
 
+  <ItemGroup><EmbeddedResource Include="Data/cake-menu-defaults.json" LogicalName="CakeMenuDefaults" /></ItemGroup>
 </Project>
