@@ -9,14 +9,14 @@ using Svix;
 
 namespace K_Sweet_Kreations_Co_Backend_API.Controllers;
 [ApiController, Route("api/stitch")]
-public class StitchController(StitchPayments payments, WebsiteService website, IConfiguration configuration, CheckoutReturnStore? returns = null, K_Sweet_Kreations_Co_Backend_API.Data.ApplicationDbContext? db = null) : ControllerBase
+public class StitchController(StitchPayments payments, WebsiteService website, IConfiguration configuration, CheckoutReturnStore? returns = null, K_Sweet_Kreations_Co_Backend_API.Data.ApplicationDbContext? db = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null) : ControllerBase
 {
     [HttpGet("availability"), AllowAnonymous]
-    public IActionResult Availability() => Ok(new { enabled = payments.Enabled, testMode = true });
+    public IActionResult Availability() => Ok(new { enabled = payments.Enabled, testMode = true, methods = payments.AvailableMethods });
 
     private async Task Access(int id)
     {
-        if (User.Identity?.IsAuthenticated == true)
+        if (User.Identity?.IsAuthenticated == true && (!User.IsInRole("Customer") || string.IsNullOrEmpty(Request.Headers["X-Tracking-Code"])))
         {
             if (!User.IsInRole("Customer")) throw new WebsiteException(403, "Only customers can pay for orders.");
             await website.Order(id, int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!), false);
@@ -24,24 +24,24 @@ public class StitchController(StitchPayments payments, WebsiteService website, I
         else
         {
             if (Request.Cookies.ContainsKey("ksk_session")) throw new WebsiteException(401, "Your session expired. Sign in again.");
-            var code = GuestTracking.Normalize(Request.Headers["X-Tracking-Code"].ToString()) ?? throw new WebsiteException(404, "Order not found.");
-            await website.GuestOrder(id, GuestTracking.Hash(code));
+            var hash = GuestEmailAccess.Resolve(Request.Headers["X-Tracking-Code"].ToString(), protection) ?? throw new WebsiteException(404, "Order not found.");
+            await website.GuestOrder(id, hash);
         }
     }
     [HttpPost("orders/{id:int}/checkout"), AllowAnonymous, EnableRateLimiting("identity")]
-    public async Task<IActionResult> Checkout(int id)
+    public async Task<IActionResult> Checkout(int id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] StitchMethodDto? dto = null)
     {
         await Access(id);
-        var customer = User.Identity?.IsAuthenticated == true ? int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!) : (int?)null;
-        var code = customer.HasValue ? null : GuestTracking.Normalize(Request.Headers["X-Tracking-Code"].ToString());
+        var customer = User.Identity?.IsAuthenticated == true && string.IsNullOrEmpty(Request.Headers["X-Tracking-Code"]) ? int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!) : (int?)null;
+        var code = customer.HasValue ? null : Request.Headers["X-Tracking-Code"].ToString();
         returns?.Remember(HttpContext, id, customer, code);
-        return Ok(await payments.Start(id));
+        return Ok(await payments.Start(id, dto?.Method ?? "CARD"));
     }
     [HttpGet("orders/{id:int}"), AllowAnonymous, EnableRateLimiting("identity")]
     public async Task<IActionResult> Order(int id) {
         await Access(id);
-        var customer = User.Identity?.IsAuthenticated == true ? int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!) : (int?)null;
-        returns?.Remember(HttpContext, id, customer, customer.HasValue ? null : GuestTracking.Normalize(Request.Headers["X-Tracking-Code"].ToString()));
+        var customer = User.Identity?.IsAuthenticated == true && string.IsNullOrEmpty(Request.Headers["X-Tracking-Code"]) ? int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!) : (int?)null;
+        returns?.Remember(HttpContext, id, customer, customer.HasValue ? null : Request.Headers["X-Tracking-Code"].ToString());
         return Ok(await website.PaymentOrder(id));
     }
 
@@ -61,9 +61,9 @@ public class StitchController(StitchPayments payments, WebsiteService website, I
                 }
                 else
                 {
-                    var code = GuestTracking.Normalize(saved.Code);
-                    if (code == null) continue;
-                    order = await website.GuestOrder(saved.OrderId, GuestTracking.Hash(code));
+                    var hash = GuestEmailAccess.Resolve(saved.Code, protection);
+                    if (hash == null) continue;
+                    order = await website.GuestOrder(saved.OrderId, hash);
                 }
                 var segment = saved.Code == null ? "account" : Uri.EscapeDataString(saved.Code);
                 choices.Add(new { orderId = order.OrderId, reference = WebsiteService.Reference(order.OrderId),
@@ -76,7 +76,7 @@ public class StitchController(StitchPayments payments, WebsiteService website, I
     [HttpGet("requests/{id:int}/order"), AllowAnonymous]
     public async Task<IActionResult> QuoteOrder(int id)
     {
-        if (User.Identity?.IsAuthenticated == true)
+        if (User.Identity?.IsAuthenticated == true && (!User.IsInRole("Customer") || string.IsNullOrEmpty(Request.Headers["X-Tracking-Code"])))
         {
             if (!User.IsInRole("Customer")) return Forbid();
             await website.Request(id, int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!), false);
@@ -84,8 +84,8 @@ public class StitchController(StitchPayments payments, WebsiteService website, I
         else
         {
             if (Request.Cookies.ContainsKey("ksk_session")) return Unauthorized();
-            var code = GuestTracking.Normalize(Request.Headers["X-Tracking-Code"].ToString()) ?? throw new WebsiteException(404, "Request not found.");
-            await website.GuestRequest(id, GuestTracking.Hash(code));
+            var hash = GuestEmailAccess.Resolve(Request.Headers["X-Tracking-Code"].ToString(), protection) ?? throw new WebsiteException(404, "Request not found.");
+            await website.GuestRequest(id, hash);
         }
         var order = db == null ? null : await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(db.CustomerOrders.Where(o => o.RequestId == id));
         return order == null ? NotFound() : Ok(new { orderId = order.OrderId });
@@ -115,3 +115,5 @@ public class StitchController(StitchPayments payments, WebsiteService website, I
         return NoContent();
     }
 }
+
+public class StitchMethodDto { [System.ComponentModel.DataAnnotations.Required] public string Method { get; set; } = "CARD"; }

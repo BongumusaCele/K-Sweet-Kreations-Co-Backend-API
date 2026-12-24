@@ -6,6 +6,8 @@ namespace K_Sweet_Kreations_Co_Backend_API.Data;
 
 public partial class ApplicationDbContext
 {
+    // Request-scoped only; captured into the guest notification before the request ends.
+    public Dictionary<string, string> GuestCodesForEmail { get; } = new();
     public DbSet<EmailDelivery> EmailDeliveries { get; set; }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess) =>
@@ -16,7 +18,7 @@ public partial class ApplicationDbContext
         if (emailConfiguration?.GetValue<bool>("Brevo:Enabled") != true)
             return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         ChangeTracker.DetectChanges();
-        var events = EmailEvents.Capture(this, emailConfiguration);
+        var events = EmailEvents.Capture(this, emailConfiguration, guestEmailProtection);
         if (events.Count == 0) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         if (!acceptAllChangesOnSuccess) throw new InvalidOperationException("Email event capture requires accepting saved changes.");
         // Existing controller/payment transactions own the commit. Otherwise create one so a

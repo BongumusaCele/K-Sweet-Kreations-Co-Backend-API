@@ -10,12 +10,12 @@ namespace K_Sweet_Kreations_Co_Backend_API.Services;
 // Containers stay private. Only the application's authorized endpoints serve files.
 public class MediaStorage(IWebHostEnvironment environment, IConfiguration configuration)
 {
-    private readonly AmazonS3Client? S3 = string.IsNullOrWhiteSpace(configuration["Storage:S3Endpoint"]) ? null
+    private readonly AmazonS3Client? S3 = configuration.GetValue<bool>("LocalPreview:Enabled") || string.IsNullOrWhiteSpace(configuration["Storage:S3Endpoint"]) ? null
         : new AmazonS3Client(new BasicAWSCredentials(configuration["Storage:S3AccessKey"], configuration["Storage:S3SecretKey"]),
             new AmazonS3Config { ServiceURL = configuration["Storage:S3Endpoint"], AuthenticationRegion = configuration["Storage:S3Region"] ?? "auto",
                 ForcePathStyle = configuration.GetValue<bool>("Storage:S3ForcePathStyle") });
     private readonly string? Bucket = configuration["Storage:S3Bucket"];
-    private readonly BlobServiceClient? Client = string.IsNullOrWhiteSpace(configuration["Storage:BlobConnectionString"])
+    private readonly BlobServiceClient? Client = configuration.GetValue<bool>("LocalPreview:Enabled") || string.IsNullOrWhiteSpace(configuration["Storage:BlobConnectionString"])
         ? null : new BlobServiceClient(configuration["Storage:BlobConnectionString"]);
     public string Folder(string kind) => kind == "products"
         ? configuration["Storage:PublicRoot"] ?? Path.Combine(environment.WebRootPath ?? Path.Combine(environment.ContentRootPath, "wwwroot"), "uploads", "products")

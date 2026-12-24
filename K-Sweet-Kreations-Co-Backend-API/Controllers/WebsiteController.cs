@@ -15,7 +15,7 @@ using Microsoft.EntityFrameworkCore;
 namespace K_Sweet_Kreations_Co_Backend_API.Controllers;
 
 [ApiController, Route("api/website"), Authorize]
-public class WebsiteController(ApplicationDbContext db, WebsiteService service, PrivateImageStore images, IConfiguration configuration, CheckoutReturnStore? returns = null) : ControllerBase
+public class WebsiteController(ApplicationDbContext db, WebsiteService service, PrivateImageStore images, IConfiguration configuration, CheckoutReturnStore? returns = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null) : ControllerBase
 {
     private int UserId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
     private bool Team => User.IsInRole("Admin") || User.IsInRole("Staff");
@@ -59,8 +59,8 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
     }
 
     // Saves a new order or request (or finds the one a retry refers to) and tells the browser how to reach it.
-    // Only the hash of a guest's tracking code is stored, so every successful response issues a new code;
-    // a retry whose first response was lost therefore replaces the code nobody received.
+    // Guest access uses the stored code hash; confirmation emails include the issued code.
+    // retries return an expiring private link without invalidating earlier codes or emailed links.
     private async Task<IActionResult> Submit<T>(string kind, CollectionDetails dto, Func<Task<T>> create,
         Func<int, Task<T?>> find, Func<T, int> key) where T : class, IGuestTrackable
     {
@@ -71,8 +71,11 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
         string? code = null;
         if (record is { CustomerId: null })
         {
-            code = GuestTracking.NewCode();
-            record.TrackingCodeHash = GuestTracking.Hash(code);
+            code = replay && record.TrackingCodeHash != null && protection != null ? GuestEmailAccess.Create(protection, record.TrackingCodeHash) : GuestTracking.NewCode();
+                        if (!code.StartsWith(GuestEmailAccess.Prefix, StringComparison.Ordinal)) {
+                record.TrackingCodeHash = GuestTracking.Hash(code);
+                db.GuestCodesForEmail[record.TrackingCodeHash] = GuestTracking.Format(code);
+            }
         }
         await db.SaveChangesAsync();
         if (!replay && record != null)
@@ -82,20 +85,20 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
         }
         await transaction.CommitAsync();
         int? id = record == null ? null : key(record);
-        if (kind == "order" && id.HasValue) returns?.Remember(HttpContext, id.Value, Actor, code == null ? null : GuestTracking.Format(code));
+        if (kind == "order" && id.HasValue) returns?.Remember(HttpContext, id.Value, Actor, code == null ? null : code.StartsWith(GuestEmailAccess.Prefix, StringComparison.Ordinal) ? code : GuestTracking.Format(code));
         return Ok(new
         {
             id,
-            reference = kind == "order" && id is int orderId ? WebsiteService.Reference(orderId) : null,
-            trackingCode = code == null ? null : GuestTracking.Format(code)
+            reference = id is int recordId ? kind == "order" ? WebsiteService.Reference(recordId) : $"REQ-{recordId:D6}" : null,
+            trackingCode = code == null ? null : code.StartsWith(GuestEmailAccess.Prefix, StringComparison.Ordinal) ? code : GuestTracking.Format(code)
         });
     }
 
     // Guests prove access with the tracking code in a header, so it stays out of URLs and server logs.
     private string GuestCodeHash()
     {
-        var code = GuestTracking.Normalize(Request.Headers["X-Tracking-Code"].ToString());
-        return code == null ? throw new WebsiteException(404, NoTrackingMatch) : GuestTracking.Hash(code);
+        var hash = GuestEmailAccess.Resolve(Request.Headers["X-Tracking-Code"].ToString(), protection);
+        return hash ?? throw new WebsiteException(404, NoTrackingMatch);
     }
 
     // Every mutation runs in a serializable transaction. Unique indexes protect
@@ -145,6 +148,7 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
             order.OrderItems.Add(new OrderItem { ProductId = product.ProductId, UnitPrice = product.StartingPrice, Quantity = item.Quantity });
         }
         order.TotalAmount = order.OrderItems.Sum(i => i.UnitPrice * i.Quantity);
+        if (dto.ExpectedTotal.HasValue && dto.ExpectedTotal.Value != order.TotalAmount) throw new WebsiteException(409, "Prices changed since your review. Refresh your cart and review the new total before paying.");
         if (order.TotalAmount > 99999999.99m) throw new WebsiteException(400, "This order exceeds the maximum total. Contact the bakery.");
         WebsiteService.History(order, order.OrderStatus, Actor);
         db.CustomerOrders.Add(order);
@@ -194,6 +198,24 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
     public async Task<IActionResult> GuestRecords() =>
         Ok(await service.GuestRecords(GuestCodeHash()) ?? throw new WebsiteException(404, NoTrackingMatch));
 
+    public record GuestLookupDto(string Reference, string Code);
+    [HttpPost("guest/lookup"), AllowAnonymous, EnableRateLimiting("identity")]
+    public async Task<IActionResult> GuestLookup(GuestLookupDto dto)
+    {
+        const string message = "No order matches this reference and guest access code. Check both and try again.";
+        var reference = dto.Reference?.Trim().ToUpperInvariant() ?? "";
+        var code = GuestTracking.Normalize(dto.Code);
+        if (reference.Length > 30 || code == null) throw new WebsiteException(404, message);
+        var hash = GuestTracking.Hash(code);
+        var parts = reference.Split('-');
+        if (parts.Length != 2 || !int.TryParse(parts[1], out var id) || id <= 0) throw new WebsiteException(404, message);
+        var matches = parts[0] == "KSK"
+            ? await db.CustomerOrders.AnyAsync(o => o.OrderId == id && o.TrackingCodeHash == hash)
+            : parts[0] == "REQ" && await db.CustomCakeRequests.AnyAsync(r => r.CustomCakeRequestId == id && r.TrackingCodeHash == hash);
+        if (!matches) throw new WebsiteException(404, message);
+        return Ok(await service.GuestRecords(hash) ?? throw new WebsiteException(404, message));
+    }
+
     [HttpPost("guest/requests/{id:int}/respond"), AllowAnonymous, EnableRateLimiting("identity")]
     public Task<IActionResult> GuestRespond(int id, WebsiteStatusDto dto) => Write(async () =>
         await RespondToQuote(await service.GuestRequest(id, GuestCodeHash()), dto));
@@ -212,8 +234,7 @@ public class WebsiteController(ApplicationDbContext db, WebsiteService service, 
     [HttpPost("claim"), Authorize(Roles = "Customer"), EnableRateLimiting("identity")]
     public Task<IActionResult> Claim(WebsiteClaimDto dto) => Write(async () =>
     {
-        var code = GuestTracking.Normalize(dto.Code) ?? throw new WebsiteException(404, NoTrackingMatch);
-        var hash = GuestTracking.Hash(code);
+        var hash = GuestEmailAccess.Resolve(dto.Code, protection) ?? throw new WebsiteException(404, NoTrackingMatch);
         var orders = await db.CustomerOrders.Where(o => o.TrackingCodeHash == hash).ToListAsync();
         var requests = await db.CustomCakeRequests.Where(r => r.TrackingCodeHash == hash).ToListAsync();
         var records = orders.Cast<IGuestTrackable>().Concat(requests).ToList();
