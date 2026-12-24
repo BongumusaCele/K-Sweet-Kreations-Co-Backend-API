@@ -43,6 +43,8 @@ if (builder.Configuration.GetValue<bool>("Hosting:BehindProxy"))
 
 
 
+if (builder.Configuration.GetValue<bool>("LocalPreview:Enabled") && !builder.Environment.IsDevelopment())
+    throw new InvalidOperationException("Local email previews are available only in Development.");
 // Configure SQL Server database
 if (string.Equals(builder.Configuration["Database:Provider"], "PostgreSQL", StringComparison.OrdinalIgnoreCase))
 {
@@ -52,7 +54,7 @@ if (string.Equals(builder.Configuration["Database:Provider"], "PostgreSQL", Stri
 else
 {
     builder.Services.AddDbContext<ApplicationDbContext>(options => {
-        if (builder.Environment.IsEnvironment("Testing")) options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection"));
+        if (builder.Environment.IsEnvironment("Testing") || (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("LocalPreview:Enabled") && builder.Configuration["Database:Provider"] == "SQLite")) options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection"));
         else options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection"));
     });
 }
@@ -221,7 +223,7 @@ var app = builder.Build();
 if (builder.Configuration.GetValue<bool>("Hosting:BehindProxy")) app.UseForwardedHeaders();
 
 app.Use(async (context, next) => {
-    if (app.Configuration["Website:RedirectOrigin"] is string destination && Uri.TryCreate(destination, UriKind.Absolute, out var target) &&
+    if (!app.Configuration.GetValue<bool>("LocalPreview:Enabled") && app.Configuration["Website:RedirectOrigin"] is string destination && Uri.TryCreate(destination, UriKind.Absolute, out var target) &&
         !string.Equals(context.Request.Host.Host, target.Host, StringComparison.OrdinalIgnoreCase))
     {
         if (context.Request.Method is "GET" or "HEAD") context.Response.Redirect(destination.TrimEnd('/') + context.Request.Path + context.Request.QueryString, permanent: true);
@@ -272,7 +274,7 @@ if (app.Environment.IsDevelopment())
 }
 
 
-if (!app.Environment.IsEnvironment("Testing")) app.UseHttpsRedirection();
+if (!app.Environment.IsEnvironment("Testing") && !builder.Configuration.GetValue<bool>("LocalPreview:Enabled")) app.UseHttpsRedirection();
 
 // Enable access to uploaded product images
 app.UseDefaultFiles();
@@ -323,10 +325,11 @@ app.MapGet("/api/health", async (ApplicationDbContext db) => {
     }
 }).AllowAnonymous();
 
-if (app.Environment.IsEnvironment("Testing"))
+if (app.Environment.IsEnvironment("Testing") || (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("LocalPreview:Enabled") && builder.Configuration["Database:Provider"] == "SQLite"))
 {
     using var scope = app.Services.CreateScope();
     await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureCreatedAsync();
+    if (builder.Configuration.GetValue<bool>("LocalPreview:Enabled")) scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>().CreateProtector("KSweet.LocalPreview.Warmup").Protect("ready");
 }
 
 if (builder.Configuration.GetValue<bool>("SeedAdmin:Enabled"))

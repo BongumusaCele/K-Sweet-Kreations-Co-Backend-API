@@ -30,6 +30,7 @@ public class CheckoutItem
 }
 public class WebsiteCheckoutDto : CollectionDetails
 {
+    [Range(typeof(decimal), "0.01", "99999999.99", ParseLimitsInInvariantCulture = true, ConvertValueInInvariantCulture = true)] public decimal? ExpectedTotal { get; set; }
     [Required, MinLength(1), MaxLength(50)] public List<CheckoutItem> Items { get; set; } = [];
     [StringLength(1000)] public string Instructions { get; set; } = "";
 }
@@ -63,7 +64,7 @@ public class WebsiteEnquiryDto
 }
 public class WebsiteClaimDto
 {
-    [Required, StringLength(30)] public string Code { get; set; } = "";
+    [Required, StringLength(2048)] public string Code { get; set; } = "";
 }
 public class WebsiteReviewDto
 {

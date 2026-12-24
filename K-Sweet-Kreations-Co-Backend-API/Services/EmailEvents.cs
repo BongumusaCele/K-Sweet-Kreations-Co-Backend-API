@@ -13,7 +13,7 @@ public static class EmailEvents
         MailAddress.TryCreate(value, out var address) && address.Address == value && value.Length <= 150;
 
     // Snapshot changes before EF accepts them; generate content after identity keys are assigned.
-    public static List<Func<Task>> Capture(ApplicationDbContext db, IConfiguration config)
+    public static List<Func<Task>> Capture(ApplicationDbContext db, IConfiguration config, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null)
     {
         var events = new List<Func<Task>>();
         var origin = config["Brevo:WebsiteUrl"]?.TrimEnd('/');
@@ -27,18 +27,37 @@ public static class EmailEvents
         string Date(DateTime date) => date.AddHours(2).ToString("ddd, dd MMM yyyy 'at' HH:mm", CultureInfo.InvariantCulture) + " SAST";
         async Task<string?> Address(int? id, string? guest) => id.HasValue
             ? await db.UserAccounts.Where(u => u.UserId == id).Select(u => u.Email).FirstOrDefaultAsync() : guest;
-        async Task Queue(string key, string? recipient, string subject, string body, bool team = false)
+        async Task Queue(string key, string? recipient, string subject, string body, bool team = false, string? guestHash = null)
         {
             if (!ValidAddress(recipient)) return;
             key += team ? "/business" : "/customer";
             if (await db.EmailDeliveries.AnyAsync(e => e.EventKey == key)) return;
             if (db.EmailDeliveries.Local.Any(e => e.EventKey == key)) return;
             var path = team ? "#account" : "#tracking";
+            var privateUrl = !team ? GuestEmailAccess.Url(origin!, guestHash, protection) : null;
+            string? manualCode = null;
+            if (!team && guestHash != null) {
+                db.GuestCodesForEmail.TryGetValue(guestHash, out manualCode);
+                if (manualCode == null) {
+                    var previous = await db.EmailDeliveries.AsNoTracking()
+                        .Where(e => e.Recipient == recipient && (e.TextBody.Contains("Guest access code: ") || e.TextBody.Contains("Tracking code: ")))
+                        .Select(e => e.TextBody).ToListAsync();
+                    foreach (var text in previous) {
+                        var line = text.Split('\n').FirstOrDefault(l => l.StartsWith("Guest access code: ", StringComparison.Ordinal) || l.StartsWith("Tracking code: ", StringComparison.Ordinal));
+                        var normalized = GuestTracking.Normalize(line == null ? null : line[(line.IndexOf(':') + 1)..].Trim());
+                        if (normalized != null && GuestTracking.Hash(normalized) == guestHash) {
+                            manualCode = GuestTracking.Format(normalized); break;
+                        }
+                    }
+                }
+            }
+            var codeNote = manualCode == null ? "" : "\n\nGuest access code: " + manualCode +
+                "\nEnter your order or request reference and this code on the website's Track order page. Keep this email private: your private link and guest access code provide access to your order.";
             db.EmailDeliveries.Add(new EmailDelivery {
                 EventKey = key, Recipient = recipient!, Subject = (config.GetValue<bool>("Website:TestMode") ? "[TEST STORE] " : "") + subject,
                 TextBody = "K Sweet Kreations Co.\n\n" + (config.GetValue<bool>("Website:TestMode") ? "TEST STORE - sandbox only. No real money is collected and no cake order will be fulfilled.\n\n" : "") + body + "\n\n" +
-                    (team ? "Sign in to the bakery dashboard: " : "View your orders (sign in, or enter your saved guest tracking code): ") +
-                    origin + "/" + path + "\n\nThis is a service update about your order or enquiry."
+                    (privateUrl != null ? "View your order securely: " : team ? "Sign in to the bakery dashboard: " : "View your orders (sign in, or enter your guest access code): ") +
+                    (privateUrl ?? origin + "/" + path) + codeNote + "\n\nThis is a service update about your order or enquiry."
             });
         }
         async Task OrderMessage(CustomerOrder order, string key, string title, string detail, bool team = false)
@@ -47,7 +66,7 @@ public static class EmailEvents
             await Queue(key, team ? business : await Address(order.CustomerId, order.GuestEmail),
                 $"{title} - {reference}",
                 $"{reference}\nCustomer: {order.ContactName}\n{detail}\nOrder total: {Money(order.TotalAmount)}\nRequested collection: {Date(order.CollectionDateTime)}\n" +
-                $"Current status: {order.OrderStatus}\n" + (order.SlotApproved ? "Collection slot approved by the bakery." : "Collection is subject to bakery approval."), team);
+                $"Current status: {order.OrderStatus}\n" + (order.SlotApproved ? "Collection slot approved by the bakery." : "Collection is subject to bakery approval."), team, order.CustomerId == null ? order.TrackingCodeHash : null);
         }
         bool Changed<T>(EntityEntry<T> e, string property) where T : class => e.State == EntityState.Modified && e.Property(property).IsModified &&
             !Equals(e.Property(property).OriginalValue, e.Property(property).CurrentValue);
@@ -55,7 +74,7 @@ public static class EmailEvents
         {
             var order = e.Entity;
             if (e.State == EntityState.Added) events.Add(() => OrderMessage(order, $"order/{order.OrderId}/saved", "Order saved - payment required",
-                "Your order has been saved. Continue to your order to pay securely. This email is not a payment receipt or booking confirmation. Keep the guest tracking code shown at checkout."));
+                "Your order has been saved. Continue to your order to pay securely. This email is not a payment receipt or booking confirmation. Keep the guest access code shown at checkout."));
             else
             {
                 if (Changed(e, nameof(order.OrderStatus))) events.Add(() => OrderMessage(order, $"order/{order.OrderId}/status/{order.OrderStatus}",
@@ -89,15 +108,15 @@ public static class EmailEvents
             var request = e.Entity;
             if (e.State == EntityState.Added) events.Add(async () => {
                 var key = $"request/{request.CustomCakeRequestId}/saved";
-                var details = $"Custom cake request #{request.CustomCakeRequestId}\nSize: {request.CakeSize}\nFlavour: {request.Flavour}{(string.IsNullOrWhiteSpace(request.Filling) ? "" : $"\nFilling: {request.Filling}")}\nRequested collection: {Date(request.CollectionDateTime)}";
-                await Queue(key, await Address(request.CustomerId, request.GuestEmail), "Custom cake request received", details + "\nThe bakery will review your inspiration and prepare a quote. This is not a confirmed booking. Keep your guest tracking code. Inspiration guides the design; exact replicas are not promised.");
+                var details = $"Custom cake request #{request.CustomCakeRequestId}\nReference: REQ-{request.CustomCakeRequestId:D6}\nSize: {request.CakeSize}\nFlavour: {request.Flavour}{(string.IsNullOrWhiteSpace(request.Filling) ? "" : $"\nFilling: {request.Filling}")}\nRequested collection: {Date(request.CollectionDateTime)}";
+                await Queue(key, await Address(request.CustomerId, request.GuestEmail), "Custom cake request received", details + "\nThe bakery will review your inspiration and prepare a quote. This is not a confirmed booking. Keep your reference and guest access code. Inspiration guides the design; exact replicas are not promised.", guestHash: request.CustomerId == null ? request.TrackingCodeHash : null);
                 await Queue(key, business, "New custom cake request", details + "\nSign in to review the customer's design information and prepare a quote.", true);
             });
             else if (Changed(e, nameof(request.Status)) && request.Status is "Under review" or "Declined" or "Accepted")
                 events.Add(async () => {
                     var key = $"request/{request.CustomCakeRequestId}/status/{request.Status}";
                     var body = $"Custom cake request #{request.CustomCakeRequestId} is now {request.Status}.";
-                    await Queue(key, await Address(request.CustomerId, request.GuestEmail), "Custom cake request update", body);
+                    await Queue(key, await Address(request.CustomerId, request.GuestEmail), "Custom cake request update", body, guestHash: request.CustomerId == null ? request.TrackingCodeHash : null);
                     if (request.Status == "Accepted") await Queue(key, business, "Customer accepted a quote", body + " The deposit must still be verified before confirming the booking.", true);
                 });
         }
@@ -109,9 +128,9 @@ public static class EmailEvents
                 var request = await db.CustomCakeRequests.FindAsync(quote.CustomCakeRequestId);
                 if (request == null) return;
                 await Queue($"quote/{quote.QuotationId}/issued", await Address(request.CustomerId, request.GuestEmail), "Your custom cake quote is ready",
-                    $"Custom cake request #{request.CustomCakeRequestId}\nQuoted price: {Money(quote.QuotedAmount)}\n" +
+                    $"Custom cake request #{request.CustomCakeRequestId}\nReference: REQ-{request.CustomCakeRequestId:D6}\nQuoted price: {Money(quote.QuotedAmount)}\n" +
                     (quote.ExpiresAt.HasValue ? $"Accept before: {Date(quote.ExpiresAt.Value)}\n" : "") +
-                    "Open your request to review the quote and its notes. Accept the quote, then pay the 50% deposit securely. The balance is due one day before collection.");
+                    "Open your request to review the quote and its notes. Accept the quote, then pay the 50% deposit securely. The balance is due one day before collection.", guestHash: request.CustomerId == null ? request.TrackingCodeHash : null);
             });
         }
         foreach (var e in db.ChangeTracker.Entries<Enquiry>().Where(e => e.State == EntityState.Added).ToList())

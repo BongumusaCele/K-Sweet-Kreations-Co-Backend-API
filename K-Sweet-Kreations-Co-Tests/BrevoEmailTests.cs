@@ -62,6 +62,25 @@ public class BrevoEmailTests
     }
     private static async Task<Fixture> Create() { var f = new Fixture(); await f.Initialize(); return f; }
 
+    [Fact]
+    public async Task LocalSendingCutoffUsesUtcAndLeavesEarlierPreviewEmailsUnsent()
+    {
+        await using var f = await Create();
+        var before = await f.Order();
+        var old = await f.Db.EmailDeliveries.SingleAsync();
+        old.CreatedAt = DateTime.UtcNow.AddHours(-1);
+        await f.Db.SaveChangesAsync();
+        f.Config["LocalPreview:Enabled"] = "true";
+        f.Config["LocalPreview:SendEmails"] = "true";
+        f.Config["LocalPreview:EmailSendingFrom"] = DateTimeOffset.UtcNow.AddMinutes(-1).ToOffset(TimeSpan.FromHours(2)).ToString("o");
+        await f.Order();
+        var batch = new EmailDeliveryBatch(f.Db, new BrevoEmailClient(new HttpClient(f.Provider), f.Config), f.Config);
+        Assert.Equal(1, await batch.Run());
+        Assert.Equal(1, f.Provider.Calls);
+        f.Db.ChangeTracker.Clear();
+        Assert.Equal("Pending", (await f.Db.EmailDeliveries.SingleAsync(e => e.Id == old.Id)).State);
+        Assert.Equal(1, await f.Db.EmailDeliveries.CountAsync(e => e.State == "Accepted"));
+    }
     [Theory]
     [InlineData(false, "guest@example.test")]
     [InlineData(true, "customer@example.test")]

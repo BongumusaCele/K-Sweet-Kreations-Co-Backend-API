@@ -28,10 +28,19 @@ public class StitchPayments(ApplicationDbContext db, StitchClient client, IConfi
                 return true;
             }
             if (!environment.IsDevelopment()) return false;
+            if (config.GetValue<bool>("LocalPreview:Enabled") && config["Database:Provider"] == "SQLite" && config.GetValue<bool>("Website:TestMode"))
+                return Uri.TryCreate(config["Stitch:ReturnUrl"], UriKind.Absolute, out var localReturn) && localReturn.IsLoopback && localReturn.AbsolutePath == "/payment-return" && localReturn.Query.Length == 0 && localReturn.Fragment.Length == 0;
             var source = new SqlConnectionStringBuilder(config.GetConnectionString("DefaultConnection")).DataSource;
             return source.Equals("localhost", StringComparison.OrdinalIgnoreCase) || source.StartsWith("localhost\\", StringComparison.OrdinalIgnoreCase)
                 || source.StartsWith(".\\", StringComparison.OrdinalIgnoreCase) || source.StartsWith("(localdb)\\", StringComparison.OrdinalIgnoreCase);
         }
+    }
+    public string[] AvailableMethods => (config.GetSection("Stitch:PaymentMethods").Get<string[]>() ?? ["CARD"])
+        .Where(m => m is "CARD" or "APPLE_PAY" or "GOOGLE_PAY").Distinct().ToArray();
+    public static string Method(string reference)
+    {
+        var part = reference.Split('-').Last();
+        return part.Length == 33 ? part[0] switch { 'C' => "CARD", 'A' => "APPLE_PAY", 'G' => "GOOGLE_PAY", _ => "AUTO" } : "AUTO";
     }
     private void RequireEnabled() { if (!Enabled) throw new WebsiteException(503, "Stitch sandbox payments are not configured for this store."); }
     public static long Cents(decimal amount) => checked((long)decimal.Round(amount * 100, 0, MidpointRounding.AwayFromZero));
@@ -45,7 +54,7 @@ public class StitchPayments(ApplicationDbContext db, StitchClient client, IConfi
             callback = new UriBuilder(callback) { Host = request.Host.Host }.Uri;
         return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(checkout.Url, "redirect_url", callback.AbsoluteUri);
     }
-    private object View(StitchCheckout c) => new { id = c.Id, state = c.State, amount = c.Amount, checkoutUrl = CheckoutUrl(c), testMode = true };
+    private object View(StitchCheckout c) => new { id = c.Id, state = c.State, amount = c.Amount, checkoutUrl = CheckoutUrl(c), testMode = true, method = Method(c.Reference) };
     private static void CheckLink(StitchCheckout c, JsonElement link)
     {
         if (link.GetProperty("amount").GetInt64() != Cents(c.Amount) || link.GetProperty("merchantReference").GetString() != c.Reference)
@@ -57,9 +66,10 @@ public class StitchPayments(ApplicationDbContext db, StitchClient client, IConfi
             throw new WebsiteException(502, "Stitch returned an invalid checkout address.");
         return url.AbsoluteUri;
     }
-    public async Task<object> Start(int orderId)
+    public async Task<object> Start(int orderId, string method = "CARD")
     {
         RequireEnabled();
+        if (!AvailableMethods.Contains(method)) throw new WebsiteException(400, "Choose an available payment option.");
         StitchCheckout checkout;
         string payer;
         await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
@@ -68,14 +78,19 @@ public class StitchPayments(ApplicationDbContext db, StitchClient client, IConfi
             if (order.OrderStatus is "Cancelled" or "Collected" || order.CollectionDateTime <= DateTime.UtcNow || order.CancelRequested) throw new WebsiteException(409, "This order needs bakery review before payment.");
             if (WebsiteRules.Paid(order) >= order.TotalAmount) throw new WebsiteException(409, "This order is already paid.");
             var existing = await db.StitchCheckouts.Where(c => c.OrderId == orderId && (c.State == "Creating" || c.State == "Pending" || c.State == "Uncertain")).FirstOrDefaultAsync();
-            if (existing != null) return View(existing);
+            if (existing != null)
+            {
+                var previous = Method(existing.Reference);
+                if (previous != "AUTO" && previous != method) throw new WebsiteException(409, "A payment is already open with another option. Check or cancel that checkout before changing payment options.");
+                return View(existing);
+            }
             if (order.CollectionDateTime <= DateTime.UtcNow || order.CancelRequested) throw new WebsiteException(409, "Contact the bakery to review collection or cancellation before paying.");
             var paid = WebsiteRules.Paid(order);
             if (order.OrderStatus is "Cancelled" or "Collected" || paid >= order.TotalAmount) throw new WebsiteException(409, "This order does not accept payments.");
             if (order.Payments.Any(p => p.PaymentStatus == "Pending")) throw new WebsiteException(409, "An EFT payment is awaiting verification.");
             var amount = order.QuotationId.HasValue && paid == 0 ? WebsiteRules.Deposit(order.TotalAmount) : order.TotalAmount - paid;
             if (amount < 1) throw new WebsiteException(400, "Stitch requires at least R1.00. Contact the bakery to settle this balance.");
-            checkout = new StitchCheckout { OrderId = orderId, Amount = amount, Reference = $"KSK-{orderId}-{Guid.NewGuid():N}" };
+            checkout = new StitchCheckout { OrderId = orderId, Amount = amount, Reference = $"KSK-{orderId}-{(method == "APPLE_PAY" ? "A" : method == "GOOGLE_PAY" ? "G" : "C")}{Guid.NewGuid():N}" };
             payer = string.IsNullOrWhiteSpace(order.ContactName) ? "Bakery customer" : order.ContactName.Trim();
             payer = payer.Length < 3 ? payer.PadRight(3, '.') : payer[..Math.Min(40, payer.Length)];
             db.StitchCheckouts.Add(checkout);
@@ -85,7 +100,7 @@ public class StitchPayments(ApplicationDbContext db, StitchClient client, IConfi
         try
         {
             var root = await client.Send(HttpMethod.Post, "/api/v1/payment-links", new { amount = Cents(checkout.Amount), payerName = payer,
-                merchantReference = checkout.Reference });
+                merchantReference = checkout.Reference, allowedPaymentMethods = method == "CARD" ? new[] { "CARD" } : new[] { method, "CARD" } });
             var link = StitchClient.Payment(root);
             CheckLink(checkout, link);
             checkout.LinkId = link.GetProperty("id").GetString();

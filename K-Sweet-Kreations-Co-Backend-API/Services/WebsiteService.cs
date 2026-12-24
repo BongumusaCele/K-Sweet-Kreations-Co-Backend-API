@@ -38,6 +38,7 @@ public class WebsiteService(ApplicationDbContext db, IConfiguration? configurati
             guest = r.CustomerId == null,
             name = Name(r.ContactName, r.Customer),
             phone = r.ContactPhone,
+            reference = $"REQ-{r.CustomCakeRequestId:D6}",
             size = r.CakeSize,
             flavour = r.Flavour,
             filling = r.Filling,
@@ -91,7 +92,7 @@ public class WebsiteService(ApplicationDbContext db, IConfiguration? configurati
             reference = p.PaymentReference,
             proofUrl = privateFiles && p.StoredProofName != null ? $"/api/website/payments/{p.PaymentId}/proof" : null
         }),
-        stitch = o.StitchCheckouts.OrderByDescending(c => c.Id).Select(c => new { id = c.Id, amount = c.Amount, state = c.State, checkoutUrl = c.State == "Pending" ? c.Url : null }).FirstOrDefault(),
+        stitch = o.StitchCheckouts.OrderByDescending(c => c.Id).Select(c => new { id = c.Id, amount = c.Amount, state = c.State, checkoutUrl = c.State == "Pending" ? c.Url : null, method = StitchPayments.Method(c.Reference) }).FirstOrDefault(),
         history = o.OrderStatusHistory.OrderBy(h => h.ChangedAt).Select(h => new { status = h.Status, at = DateTime.SpecifyKind(h.ChangedAt, DateTimeKind.Utc) })
     };
 
@@ -149,6 +150,8 @@ public class WebsiteService(ApplicationDbContext db, IConfiguration? configurati
             enquiries = enquiries.Select(e => new { id = e.EnquiryId, name = e.Name, email = e.Email, subject = e.Subject, message = e.Message, status = e.Status }),
             reviews = reviews.Select(r => new { id = r.Id, name = r.Name, rating = r.Rating, message = r.Message, status = r.Status }),
             testMode = configuration?.GetValue<bool>("Website:TestMode") == true,
+            localEmailPreview = admin && configuration?.GetValue<bool>("LocalPreview:Enabled") == true,
+            emailPreview = configuration?.GetValue<bool>("LocalPreview:Enabled") == true && configuration?.GetValue<bool>("LocalPreview:SendEmails") != true,
             notifications = Array.Empty<object>()
         };
     }
