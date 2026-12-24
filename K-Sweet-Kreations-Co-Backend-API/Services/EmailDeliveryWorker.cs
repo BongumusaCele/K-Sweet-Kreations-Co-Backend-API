@@ -3,13 +3,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace K_Sweet_Kreations_Co_Backend_API.Services;
 
-public class EmailDeliveryBatch(ApplicationDbContext db, BrevoEmailClient client)
+public class EmailDeliveryBatch(ApplicationDbContext db, BrevoEmailClient client, IConfiguration? configuration = null)
 {
     public async Task<int> Run(CancellationToken cancellationToken = default)
     {
         if (!client.Ready) return 0;
         var now = DateTime.UtcNow;
-        var ids = await db.EmailDeliveries.AsNoTracking().Where(e =>
+        var from = configuration?.GetValue<DateTimeOffset?>("LocalPreview:EmailSendingFrom")?.UtcDateTime ?? DateTime.MinValue;
+        var ids = await db.EmailDeliveries.AsNoTracking().Where(e => e.CreatedAt >= from &&
             (e.State == "Pending" || e.State == "Sending") && e.NextAttemptAt <= now)
             .OrderBy(e => e.NextAttemptAt).Select(e => e.Id).Take(10).ToListAsync(cancellationToken);
         var count = 0;
@@ -52,7 +53,7 @@ public class EmailDeliveryWorker(IServiceScopeFactory scopes, IConfiguration con
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!config.GetValue<bool>("Brevo:Enabled")) return;
+        if (!config.GetValue<bool>("Brevo:Enabled") || (config.GetValue<bool>("LocalPreview:Enabled") && !config.GetValue<bool>("LocalPreview:SendEmails"))) return;
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {

@@ -29,6 +29,7 @@ public class StitchPaymentsTests
     private class ProviderStub : HttpMessageHandler
     {
         public int Creates;
+        public string[] Methods = [];
         public long Amount;
         public string Reference = "";
         public string Status = "PENDING";
@@ -47,6 +48,7 @@ public class StitchPaymentsTests
             {
                 Creates++;
                 var body = await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken);
+                Methods = body.GetProperty("allowedPaymentMethods").EnumerateArray().Select(m => m.GetString()!).ToArray();
                 Amount = body.GetProperty("amount").GetInt64(); Reference = body.GetProperty("merchantReference").GetString()!; Status = "PENDING";
                 if (Timeout) throw new TaskCanceledException();
                 if (Reject) return new HttpResponseMessage(HttpStatusCode.BadRequest);
@@ -234,5 +236,19 @@ public class StitchPaymentsTests
             var payment = await f.Db.Payments.SingleAsync();
             Assert.Equal("Stitch test", payment.PaymentMethod);
         }
+    }
+    [Theory]
+    [InlineData("APPLE_PAY")]
+    [InlineData("GOOGLE_PAY")]
+    public async Task WalletPreferenceHasCardFallbackAndCannotReplaceAnActivePayment(string method)
+    {
+        await using var f = new Fixture(); await f.Initialize();
+        f.Config["Stitch:PaymentMethods:0"]="CARD"; f.Config["Stitch:PaymentMethods:1"]=method;
+        await f.Payments.Start(f.OrderId, method);
+        Assert.Equal(new[] { method, "CARD" }, f.Provider.Methods);
+        Assert.Equal(method, StitchPayments.Method((await f.Db.StitchCheckouts.SingleAsync()).Reference));
+        var error = await Assert.ThrowsAsync<WebsiteException>(() => f.Payments.Start(f.OrderId, "CARD"));
+        Assert.Equal(409, error.Status);
+        Assert.Equal(1, f.Provider.Creates);
     }
 }

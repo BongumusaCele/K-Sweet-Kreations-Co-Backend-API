@@ -9,7 +9,7 @@ public record EmailSendResult(string State, string? MessageId = null, string? Er
 
 public class BrevoEmailClient(HttpClient client, IConfiguration configuration)
 {
-    public bool Ready => configuration.GetValue<bool>("Brevo:Enabled") &&
+    public bool Ready => (!configuration.GetValue<bool>("LocalPreview:Enabled") || configuration.GetValue<bool>("LocalPreview:SendEmails")) && configuration.GetValue<bool>("Brevo:Enabled") &&
         !string.IsNullOrWhiteSpace(configuration["Brevo:ApiKey"]) && EmailEvents.ValidAddress(configuration["Brevo:SenderEmail"]) &&
         EmailEvents.ValidAddress(configuration["Brevo:BusinessEmail"]);
 

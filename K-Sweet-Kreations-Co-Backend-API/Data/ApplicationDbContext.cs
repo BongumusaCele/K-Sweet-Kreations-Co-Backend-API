@@ -1,18 +1,21 @@
 using K_Sweet_Kreations_Co_Backend_API.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace K_Sweet_Kreations_Co_Backend_API.Data
 {
     public partial class ApplicationDbContext : DbContext
     {
         private readonly IConfiguration? emailConfiguration;
-        public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, IConfiguration? configuration = null)
-            : this((DbContextOptions)options, configuration)
+        private readonly IDataProtectionProvider? guestEmailProtection;
+        public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options, IConfiguration? configuration = null, IDataProtectionProvider? protection = null)
+            : this((DbContextOptions)options, configuration, protection)
         { }
-        protected ApplicationDbContext(DbContextOptions options, IConfiguration? configuration)
+        protected ApplicationDbContext(DbContextOptions options, IConfiguration? configuration, IDataProtectionProvider? protection = null)
             : base(options)
         {
             emailConfiguration = configuration;
+            guestEmailProtection = protection;
         }
 
         public DbSet<UserAccount> UserAccounts { get; set; }

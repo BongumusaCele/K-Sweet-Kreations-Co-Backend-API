@@ -17,14 +17,20 @@ public static class BakeryEmailTemplate
         var quote = email.EventKey.StartsWith("quote/", StringComparison.Ordinal) || email.EventKey.StartsWith("request/", StringComparison.Ordinal);
         var action = team ? "Open bakery workspace" : enquiry ? "Contact the bakery" : quote ? "View your cake request" : "View your order";
         var actionUrl = origin + "/" + (team ? "#account" : enquiry ? "#contact" : "#tracking");
+        var privateLine = email.TextBody.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.StartsWith("View your order securely: ", StringComparison.Ordinal));
+        if (!team && privateLine != null)
+        {
+            var link = privateLine["View your order securely: ".Length..];
+            if (link.StartsWith(origin + "/#track/link.", StringComparison.Ordinal) && Uri.TryCreate(link, UriKind.Absolute, out _)) actionUrl = link;
+        }
         var subject = email.Subject.StartsWith("[TEST STORE] ", StringComparison.Ordinal) ? email.Subject[13..] : email.Subject;
         var test = configuration.GetValue<bool>("Website:TestMode") || email.Subject.StartsWith("[TEST STORE]", StringComparison.Ordinal);
         var content = new StringBuilder();
-        var labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Customer", "Order total", "Payment received", "Balance outstanding", "Requested collection", "Current status", "Size", "Flavour", "Filling", "Quoted price", "Accept before" };
+        var labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Guest access code", "Tracking code", "Reference", "Customer", "Order total", "Payment received", "Balance outstanding", "Requested collection", "Current status", "Size", "Flavour", "Filling", "Quoted price", "Accept before" };
         foreach (var value in email.TextBody.Replace("\r", "").Split('\n'))
         {
             var line = value.Trim();
-            if (line.Length == 0 || line == "K Sweet Kreations Co." || line.StartsWith("TEST STORE -", StringComparison.Ordinal) ||
+            if (line.StartsWith("View your order securely:", StringComparison.Ordinal) || line.Length == 0 || line == "K Sweet Kreations Co." || line.StartsWith("TEST STORE -", StringComparison.Ordinal) ||
                 line.StartsWith("Sign in to the bakery dashboard:", StringComparison.Ordinal) || line.StartsWith("View your orders (sign in", StringComparison.Ordinal) ||
                 line == origin + "/#tracking" || line == origin + "/#account" || line == "This is a service update about your order or enquiry.") continue;
             var separator = line.IndexOf(':');
@@ -37,7 +43,7 @@ public static class BakeryEmailTemplate
             else content.Append("<p style=\"margin:0 0 16px;font:15px/1.8 Arial,sans-serif;color:#705c79;overflow-wrap:anywhere\">").Append(H(line)).Append("</p>");
         }
         var sandbox = test ? "<tr><td style=\"padding:13px 28px;background:#fff2d3;color:#60400e;text-align:center;font:12px/1.6 Arial,sans-serif\"><strong>TEST STORE · STITCH SANDBOX</strong><br>No real money is collected. Test orders will not be fulfilled.</td></tr>" : "";
-        var helper = team ? "Sign in with your bakery account to review the details." : enquiry ? "You can reply to this email to reach our bakery." : "Sign in to view your order or quote. Guests can enter the tracking code saved at checkout.";
+        var helper = team ? "Sign in with your bakery account to review the details." : enquiry ? "You can reply to this email to reach our bakery." : privateLine != null ? "Open your private order link; no account is needed. The link expires after 14 days. If it expires, request a new one from Track an order." : "Sign in to view your order or quote. Guests can enter the tracking code saved at checkout.";
         return $$"""
             <!doctype html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>{{H(email.Subject)}}</title></head>
